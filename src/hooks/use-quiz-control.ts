@@ -130,7 +130,11 @@ export function useQuizControl(runId: string, enabled: boolean) {
           if (payload.eventType === "DELETE") {
             setView(null);
           } else if (payload.new) {
-            setView(mapQuizViewRow(payload.new as Record<string, unknown>));
+            const next = mapQuizViewRow(payload.new as Record<string, unknown>);
+            setView(next);
+            if (next.state === "ended" || next.state === "cancelled") {
+              void supabase.removeChannel(channel);
+            }
           }
           setError(null);
           setLoading(false);
@@ -140,17 +144,15 @@ export function useQuizControl(runId: string, enabled: boolean) {
         if (cancelled) return;
         if (status === "SUBSCRIBED") {
           setError(null);
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          setError("Realtime connection interrupted. Syncing...");
         }
       });
 
-    // Lightweight safety poll while waiting/active in case WebSocket is blocked
+    // Jittered HTTP fallback poll in case WebSocket is blocked or hits cap
     const poll = setInterval(() => {
       if (document.visibilityState === "visible") {
         void fetchView();
       }
-    }, 6000);
+    }, 5500 + Math.floor(Math.random() * 1500));
 
     return () => {
       cancelled = true;

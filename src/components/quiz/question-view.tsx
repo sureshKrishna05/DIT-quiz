@@ -54,12 +54,14 @@ export function QuestionView({
   const [error, setError] = useState("");
   const requestIdRef = useRef<{ key: string; id: string } | null>(null);
   const advancingRoundRef = useRef<string | null>(null);
+  const advanceRetriesRef = useRef<number>(0);
 
   useEffect(() => {
     setSelected(existingReceipt?.selectedOptionId ?? null);
     setError("");
     setAdvancing(false);
     requestIdRef.current = null;
+    advanceRetriesRef.current = 0;
   }, [question.roundId, existingReceipt?.selectedOptionId]);
 
   const isSelfPaced = pacingMode === "self_paced";
@@ -102,12 +104,13 @@ export function QuestionView({
         };
 
         if (!res.ok) {
-          // If client clock ran slightly ahead of server, allow retry shortly
-          if (res.status === 409) {
+          // If client clock ran slightly ahead of server, retry cleanly
+          if (res.status === 409 && advanceRetriesRef.current < 5) {
+            advanceRetriesRef.current += 1;
             setTimeout(() => {
               if (advancingRoundRef.current === roundId) {
                 advancingRoundRef.current = null;
-                setAdvancing(false);
+                void advanceOnExpiry(roundId);
               }
             }, 600);
             return;

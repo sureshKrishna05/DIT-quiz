@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/hooks/use-auth";
 import {
@@ -63,38 +63,63 @@ export function QuizPlayShell({
   const [selfPacedQuestion, setSelfPacedQuestion] =
     useState<SanitizedQuestion | null>(null);
   const [selfPacedCompleted, setSelfPacedCompleted] = useState(false);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadMe = useCallback(async () => {
-    try {
-      const idToken = await getIdToken();
-      const headers: Record<string, string> = {};
-      if (idToken) {
-        headers.Authorization = `Bearer ${idToken}`;
-      }
-      const res = await fetch(`/api/quiz/${quizId}/${runId}/me`, {
-        headers,
-        cache: "no-store",
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as {
-          error?: { message?: string };
-        } | null;
-        setSessionError(
-          body?.error?.message || "You are not enrolled in this quiz run.",
-        );
+    const idToken = await getIdToken();
+    const headers: Record<string, string> = {};
+    if (idToken) {
+      headers.Authorization = `Bearer ${idToken}`;
+    }
+
+    for (let attempt = 0; attempt <= 3; attempt++) {
+      try {
+        const res = await fetch(`/api/quiz/${quizId}/${runId}/me`, {
+          headers,
+          cache: "no-store",
+        });
+        if (!isMountedRef.current) return;
+
+        if (!res.ok) {
+          if (res.status >= 500 && attempt < 3) {
+            await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+            continue;
+          }
+          const body = (await res.json().catch(() => null)) as {
+            error?: { message?: string };
+          } | null;
+          setSessionError(
+            body?.error?.message || "You are not enrolled in this quiz run.",
+          );
+          setCheckingSession(false);
+          return;
+        }
+
+        const data = (await res.json()) as MeResponse;
+        if (!isMountedRef.current) return;
+        setMe(data);
+        setReceipt(data.receipt);
+        setSelfPacedQuestion(data.selfPacedQuestion ?? null);
+        setSelfPacedCompleted(Boolean(data.selfPacedCompleted));
+        setSessionError(null);
+        setCheckingSession(false);
+        return;
+      } catch {
+        if (!isMountedRef.current) return;
+        if (attempt < 3) {
+          await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+          continue;
+        }
+        setSessionError("Could not connect to quiz session.");
         setCheckingSession(false);
         return;
       }
-      const data = (await res.json()) as MeResponse;
-      setMe(data);
-      setReceipt(data.receipt);
-      setSelfPacedQuestion(data.selfPacedQuestion ?? null);
-      setSelfPacedCompleted(Boolean(data.selfPacedCompleted));
-      setSessionError(null);
-    } catch {
-      setSessionError("Could not connect to quiz session.");
-    } finally {
-      setCheckingSession(false);
     }
   }, [getIdToken, quizId, runId]);
 
@@ -141,7 +166,8 @@ export function QuizPlayShell({
     }
   }, [isSelfPaced, enrolled, activeRoundId, currentReceipt?.roundId, loadMe]);
 
-  // In self_paced mode, when quiz starts (lobby -> question_open), fetch initial shuffled question
+  // In self_paced mode, when quiz starts (lobby -> question_open), fetch initial
+  // shuffled question with tiny jitter to smooth 100+ simultaneous start bursts.
   useEffect(() => {
     if (
       isSelfPaced &&
@@ -150,7 +176,11 @@ export function QuizPlayShell({
       !selfPacedQuestion &&
       !selfPacedCompleted
     ) {
-      void loadMe();
+      const delayMs = Math.floor(Math.random() * 500);
+      const timer = setTimeout(() => {
+        void loadMe();
+      }, delayMs);
+      return () => clearTimeout(timer);
     }
   }, [
     isSelfPaced,

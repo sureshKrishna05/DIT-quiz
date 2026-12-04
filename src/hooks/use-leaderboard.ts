@@ -98,6 +98,9 @@ export function useLeaderboard(runId: string) {
             } else {
               setHidden(false);
               setBoard(mapped);
+              if (mapped.mode === "final") {
+                void supabase.removeChannel(channel);
+              }
             }
           }
           setError(null);
